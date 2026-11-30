@@ -139,10 +139,13 @@ func nativePiJourney(stage string, await func(string, string) error, eval, click
 		if err := switchEngine("Pi Coding Agent"); err != nil {
 			return err
 		}
-		if err := await("Pi workspace ready with models and docs for Pi", ready+" && "+piView+` && document.querySelector(".composer .model")?.textContent.includes("Pi ") && document.querySelector('.footer .engine-docs[aria-label="Pi documentation"]')`); err != nil {
+		if err := await("Pi workspace ready with models and docs for Pi", ready+" && "+piView+` && document.querySelector(".composer .model")?.textContent.trim() && document.querySelector('.footer .engine-docs[aria-label="Pi documentation"]')`); err != nil {
 			return err
 		}
 		if err := eval(`document.querySelector(".composer .model").click()`); err != nil {
+			return err
+		}
+		if err := await("model picker lists the fixture models", `[...document.querySelectorAll("dialog .picker-item")].some(button => button.firstElementChild?.textContent === "Pi Alternate")`); err != nil {
 			return err
 		}
 		if err := eval(`[...document.querySelectorAll("dialog .picker-item")].find(button => button.firstElementChild.textContent === "Pi Alternate").click()`); err != nil {
