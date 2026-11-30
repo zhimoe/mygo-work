@@ -459,7 +459,7 @@ func eventFrom(data []byte) (agent.Event, bool) {
 	if json.Unmarshal(data, &wire) != nil {
 		return agent.Event{}, false
 	}
-	event := agent.Event{Kind: "change", SessionID: wire.Data.SessionID}
+	event := agent.Event{Kind: "change", SessionID: wire.Data.SessionID, Directory: wire.Location.Directory}
 	switch wire.Type {
 	case "server.connected":
 		event.Kind = "connected"
@@ -469,6 +469,7 @@ func eventFrom(data []byte) (agent.Event, bool) {
 	case "session.text.delta", "session.reasoning.delta":
 		part, _, _ := strings.Cut(strings.TrimPrefix(wire.Type, "session."), ".")
 		event = agent.Event{Kind: "delta", Part: part, SessionID: wire.Data.SessionID,
+			Directory: wire.Location.Directory,
 			MessageID: wire.Data.MessageID, Delta: wire.Data.Delta, Ordinal: wire.Data.Ordinal}
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		event.Kind = "settled"

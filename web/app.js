@@ -9,7 +9,7 @@ const state = {
   folders: [], sessions: new Map(), expanded: new Set(), options: new Map(), threads: new Map(), drafts: new Map(),
   directory: "", session: "", panel: "", sidebar: saved.get("sidebar") !== "hidden",
   platform: "darwin", language: "zh-CN", version: "", engineError: "", connected: false, active: new Set(), submitting: new Set(),
-  filePath: ".", previewPath: "", editing: false,
+  statuses: new Map(), filePath: ".", previewPath: "", editing: false,
 };
 
 const sidebar = node("aside", "sidebar");
@@ -83,9 +83,102 @@ function threadFor(directory = state.directory, id = state.session) {
 function draftFor(directory = state.directory, id = state.session) {
   const key = activeKey(directory, id);
   if (!state.drafts.has(key)) {
-    state.drafts.set(key, { text: saved.get("draft:" + key), files: [], skills: [], model: null, mode: "" });
+    state.drafts.set(key, { text: saved.get("draft:" + key), files: [], skills: [], model: null, mode: "", queue: [] });
   }
   return state.drafts.get(key);
+}
+
+const statusKey = (directory, id) => runtimeFor(directory) + "\u0000" + directory + "\u0000" + id;
+const statusFor = (directory, id) => directory && id ? state.statuses.get(statusKey(directory, id))?.kind || "" : "";
+
+function sessionMeta(directory, id) {
+  const session = (state.sessions.get(directory) || []).find((item) => item.id === id) || threadFor(directory, id).session;
+  const folder = state.folders.find((item) => item.directory === directory);
+  return { title: session?.title || tr("Untitled session"), folder: folder?.name || "" };
+}
+
+function locateDirectory(id) {
+  for (const [directory, sessions] of state.sessions) {
+    if ((sessions || []).some((session) => session.id === id)) return directory;
+  }
+  return "";
+}
+
+function clearStatus(directory, id) {
+  if (!directory || !id) return;
+  if (state.statuses.delete(statusKey(directory, id))) updateBadge();
+}
+
+function setStatus(directory, id, kind) {
+  if (!directory || !id) return;
+  const key = statusKey(directory, id);
+  const current = state.statuses.get(key);
+  if (current?.kind === kind) return;
+  state.statuses.set(key, { kind, at: Date.now(), directory, session: id });
+  renderSidebar();
+  renderRail();
+  updateBadge();
+}
+
+let lastBadge = -1;
+function updateBadge() {
+  const count = [...state.statuses.values()].filter((item) => item.kind === "attention" || item.kind === "done").length;
+  if (count === lastBadge) return;
+  lastBadge = count;
+  if (window.mygo) call("Badge", count).catch(() => {});
+}
+
+function notifyUser(title, body, directory, session) {
+  if (document.hasFocus() && state.directory === directory && state.session === session) return;
+  if (!window.mygo) return;
+  call("Notify", title, body, directory, session).catch(() => {});
+}
+
+const attentionChecks = new Map();
+function checkAttention(directory, id) {
+  if (!directory || !id) return;
+  if (document.hasFocus() && directory === state.directory && id === state.session) return;
+  const key = statusKey(directory, id);
+  if (attentionChecks.has(key)) return;
+  attentionChecks.set(key, setTimeout(async () => {
+    attentionChecks.delete(key);
+    try {
+      const result = await call("Interactions", directory, id);
+      const pending = (result.permissions?.length || 0) + (result.forms?.length || 0);
+      if (!pending) return;
+      if (statusFor(directory, id) === "attention") return;
+      setStatus(directory, id, "attention");
+      const meta = sessionMeta(directory, id);
+      notifyUser(meta.title, tr("Task needs your approval"), directory, id);
+    } catch { /* the engine may still be starting */ }
+  }, 350));
+}
+
+function noteEvent(event) {
+  const id = event.sessionID;
+  if (!id) return;
+  const directory = event.directory || locateDirectory(id) || state.directory;
+  if (!directory) return;
+  if (event.kind === "delta") {
+    setStatus(directory, id, "running");
+    checkAttention(directory, id);
+    return;
+  }
+  if (event.kind === "change") {
+    checkAttention(directory, id);
+    return;
+  }
+  if (event.kind !== "settled") return;
+  const previous = statusFor(directory, id);
+  const wasRunning = previous === "running" || previous === "attention" || state.active.has(id);
+  if (!wasRunning) return;
+  state.active.delete(id);
+  setStatus(directory, id, "done");
+  if (previous !== "done") {
+    const meta = sessionMeta(directory, id);
+    notifyUser(meta.title, tr("Task finished"), directory, id);
+  }
+  void flushQueue(directory, id);
 }
 
 const currentFolder = () => state.folders.find((folder) => folder.directory === state.directory);
@@ -127,7 +220,16 @@ function activate(directory, id = "") {
 
 function openSession(directory, session) {
   threadFor(directory, session.id).session = session;
+  if (statusFor(directory, session.id) === "done") clearStatus(directory, session.id);
   activate(directory, session.id);
+}
+
+function openFromNotification(ref) {
+  if (!ref?.directory || !ref?.session) return;
+  if (!state.folders.some((folder) => folder.directory === ref.directory)) return;
+  const session = (state.sessions.get(ref.directory) || []).find((item) => item.id === ref.session)
+    || { id: ref.session, title: tr("Session"), directory: ref.directory };
+  openSession(ref.directory, session);
 }
 
 async function addFolder() {
@@ -214,7 +316,8 @@ function renderSidebar() {
         const pick = button(session.title || tr("Untitled session"), () => openSession(folder.directory, session), { className: "side-row" });
         pick.firstElementChild.classList.add("truncate");
         if (session.id === state.session && folder.directory === state.directory) pick.classList.add("selected");
-        if (state.active.has(session.id)) pick.prepend(node("span", "dot running"));
+        const kind = statusFor(folder.directory, session.id) || (state.active.has(session.id) ? "running" : "");
+        if (kind) pick.prepend(node("span", "dot " + kind));
         const actions = iconButton(tr("Session actions"), "ellipsis", () => sessionActions(folder.directory, session));
         actions.classList.add("row-more");
         item.append(pick, actions);
@@ -274,11 +377,13 @@ function renderFooterActions() {
 }
 
 const composer = node("form", "composer");
+const queueList = node("div", "queue");
+queueList.hidden = true;
 const chips = node("div", "chips");
 const composerInput = node("textarea");
 composerInput.rows = 2;
 const controls = node("div", "composer-row");
-composer.append(chips, composerInput, controls);
+composer.append(queueList, chips, composerInput, controls);
 
 const suggestions = () => [
   [tr("Summarize a document"), tr("Summarize the main points of the documents I attach. Include any decisions and action items.")],
@@ -347,7 +452,7 @@ composerInput.addEventListener("input", () => {
 composerInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    if (!submitButton?.disabled && !state.active.has(state.session)) void send();
+    if (!submitButton?.disabled) void send();
   }
 });
 composer.addEventListener("submit", (event) => { event.preventDefault(); void send(); });
@@ -385,6 +490,27 @@ function renderComposerMeta() {
     }, { glyph: "x", className: "chip", title: tr("Remove {name}", { name: item.name }) }));
   }
   chips.hidden = !chips.children.length;
+  const queued = draft.queue || [];
+  queueList.replaceChildren();
+  queueList.hidden = !queued.length;
+  queued.forEach((item, index) => {
+    const row = node("div", "queue-item");
+    const label = button(item.text || tr("Queued task"), () => {
+      queued.splice(index, 1);
+      Object.assign(draft, { text: item.text, files: item.files || [], skills: item.skills || [], model: item.model, mode: item.mode });
+      composerInput.value = draft.text;
+      saved.set("draft:" + activeKey(), draft.text);
+      resizeInput();
+      renderComposerMeta();
+      composerInput.focus();
+    }, { className: "queue-label", title: tr("Edit queued task") });
+    row.append(icon("chevron-up"), label, node("span", "spacer"), node("small", "", tr("Queued")),
+      iconButton(tr("Remove queued task"), "x", () => {
+        queued.splice(index, 1);
+        renderComposerMeta();
+      }));
+    queueList.append(row);
+  });
   const { model, mode, options } = selection(draft);
   const modelInfo = options?.models?.find((item) => item.id === model.id && item.provider === model.provider);
   const modelLabel = modelInfo?.name || model.id || tr("Model");
@@ -410,7 +536,11 @@ function renderComposerMeta() {
   const running = state.active.has(state.session);
   submitButton = button(running ? tr("Stop") : state.submitting.has(activeKey()) ? tr("Sending…") : tr("Run task"),
     running ? interrupt : send, { glyph: running ? "square" : "arrow-up", className: "primary" });
-  controls.append(node("span", "spacer"), submitButton);
+  controls.append(node("span", "spacer"));
+  if (running && (draft.text.trim() || draft.files.length || draft.skills.length)) {
+    controls.append(button(tr("Queue"), send, { glyph: "chevron-up", className: "secondary queue-button" }));
+  }
+  controls.append(submitButton);
   updateSubmit();
 }
 
@@ -431,10 +561,22 @@ async function send() {
   const originalKey = activeKey(directory, id);
   let submitKey = originalKey;
   const draft = draftFor(directory, id);
-  if (!directory || state.active.has(id) || state.submitting.has(originalKey) ||
-      (!draft.text.trim() && !draft.files.length && !draft.skills.length)) return;
+  if (!directory || (!draft.text.trim() && !draft.files.length && !draft.skills.length)) return;
   const { model, mode } = selection(draft);
   const payload = { text: draft.text.trim(), files: draft.files, skills: draft.skills.map((item) => item.id), model, mode };
+  if (id && (state.active.has(id) || state.submitting.has(originalKey))) {
+    draft.queue ||= [];
+    draft.queue.push(payload);
+    draft.text = "";
+    draft.files = [];
+    draft.skills = [];
+    saved.set("draft:" + originalKey, "");
+    composerInput.value = "";
+    resizeInput();
+    renderComposerMeta();
+    report(tr("Task queued. It will run when the current task finishes."));
+    return;
+  }
   state.submitting.add(originalKey);
   renderComposerMeta();
   try {
@@ -458,6 +600,7 @@ async function send() {
     draft.files = draft.files.filter((item) => !payload.files.includes(item));
     draft.skills = draft.skills.filter((item) => !payload.skills.includes(item.id));
     state.active.add(id);
+    setStatus(directory, id, "running");
     state.submitting.delete(originalKey);
     if (state.directory === directory && state.session === originalId) {
       if (!originalId) openSession(directory, threadFor(directory, id).session);
@@ -496,16 +639,69 @@ async function interrupt() {
   void fetchThread(directory, session);
 }
 
+async function flushQueue(directory, id) {
+  const key = activeKey(directory, id);
+  const draft = draftFor(directory, id);
+  if (!draft.queue?.length || state.submitting.has(key) || state.active.has(id)) return;
+  const payload = draft.queue.shift();
+  state.submitting.add(key);
+  try {
+    await call("Prompt", directory, id, payload);
+    state.active.add(id);
+    setStatus(directory, id, "running");
+    if (state.directory === directory && state.session === id) {
+      renderComposerMeta();
+      renderFooter();
+    }
+    void fetchThread(directory, id);
+    void refreshActive(directory);
+  } catch (error) {
+    draft.queue.unshift(payload);
+    report(error);
+  } finally {
+    state.submitting.delete(key);
+    if (state.directory === directory && state.session === id) {
+      renderComposerMeta();
+      renderFooter();
+    }
+  }
+}
+
 let renderedKey = "";
 let liveFrame = 0;
 
-async function refreshActive(directory) {
+async function refreshInbox() {
+  const seen = new Set();
+  for (const folder of state.folders) {
+    const runtime = runtimeFor(folder.directory);
+    if (seen.has(runtime)) continue;
+    seen.add(runtime);
+    try {
+      const ids = await call("Active", folder.directory) || [];
+      for (const id of ids) {
+        const directory = locateDirectory(id) || folder.directory;
+        if (statusFor(directory, id) !== "attention") setStatus(directory, id, "running");
+      }
+    } catch { /* the engine may still be starting */ }
+  }
+}
+
+async function refreshActive(directory, force = false) {
   try {
     const result = new Set(await call("Active", directory) || []);
     const changed = [...result].some((id) => !state.active.has(id))
       || [...state.active].some((id) => !result.has(id));
     state.active = result;
-    if (changed) {
+    for (const id of result) {
+      const owner = locateDirectory(id) || directory;
+      if (statusFor(owner, id) !== "attention") setStatus(owner, id, "running");
+    }
+    for (const id of [...state.statuses.values()]) {
+      if (id.kind === "running" && id.directory === directory && !result.has(id.session)) {
+        setStatus(directory, id.session, "done");
+      }
+    }
+    if (changed || force) {
       renderSidebar();
       renderComposerMeta();
       renderFooter();
@@ -544,6 +740,11 @@ async function fetchThread(directory, id) {
     thread.error = "";
     thread.permissions = interactions.permissions || [];
     thread.forms = interactions.forms || [];
+    if (thread.permissions.length || thread.forms.length) {
+      if (statusFor(directory, id) !== "attention") setStatus(directory, id, "attention");
+    } else if (statusFor(directory, id) === "attention") {
+      clearStatus(directory, id);
+    }
     if (changed) thread.messagesVersion++;
   } catch (error) {
     if (!thread.loaded) {
@@ -688,6 +889,7 @@ function renderThread(force = false) {
 }
 
 function receipt(event) {
+  noteEvent(event);
   const runtime = runtimeFor();
   if (event.runtime && event.runtime !== runtime) return;
   if (event.kind === "catalog") {
@@ -728,7 +930,7 @@ function receipt(event) {
     scheduleThread(directory, session);
   }
   if (event.kind === "settled") {
-    if (directory) void refreshActive(directory);
+    if (directory) void refreshActive(directory, true);
     for (const dir of state.expanded) void fetchSessions(dir);
     if (state.panel === "changes" || (state.panel === "files" && !state.editing)) void renderPanel();
   }
@@ -996,6 +1198,47 @@ function chooseVariant() {
   }, model.variant || "");
 }
 
+function showInbox() {
+  const wrap = showDialog(tr("Inbox"));
+  const entries = [...state.statuses.values()]
+    .map((item) => ({ ...item, ...sessionMeta(item.directory, item.session) }))
+    .sort((a, b) => {
+      const order = { attention: 0, running: 1, done: 2 };
+      return (order[a.kind] ?? 3) - (order[b.kind] ?? 3) || b.at - a.at;
+    });
+  if (!entries.length) {
+    wrap.append(node("p", "empty-panel", tr("No tasks need attention.")));
+    return;
+  }
+  const list = node("div", "picker-list");
+  for (const item of entries) {
+    const row = button(item.title, () => {
+      dialog.close();
+      const session = (state.sessions.get(item.directory) || []).find((entry) => entry.id === item.session)
+        || { id: item.session, title: item.title, directory: item.directory };
+      openSession(item.directory, session);
+    }, { className: "picker-item" });
+    row.prepend(node("span", "dot " + item.kind));
+    const status = tr(item.kind === "attention" ? "Needs approval" : item.kind === "running" ? "Running" : "Finished");
+    row.append(node("small", "", [status, item.folder].filter(Boolean).join(" · ")));
+    list.append(row);
+  }
+  wrap.append(list);
+  if (entries.some((item) => item.kind === "done")) {
+    const actions = node("div", "actions");
+    actions.append(button(tr("Clear finished"), () => {
+      for (const [key, value] of [...state.statuses]) {
+        if (value.kind === "done") state.statuses.delete(key);
+      }
+      updateBadge();
+      renderSidebar();
+      renderRail();
+      dialog.close();
+    }, { className: "secondary" }));
+    wrap.append(actions);
+  }
+}
+
 function showSearch() {
   if (!state.folders.length) return;
   const wrap = showDialog(tr("Search sessions"));
@@ -1177,6 +1420,10 @@ const panels = () => [
 function renderRail() {
   rail.setAttribute("aria-label", tr("Side panels"));
   rail.replaceChildren();
+  const pending = [...state.statuses.values()].filter((item) => item.kind === "attention" || item.kind === "done").length;
+  const inbox = button(tr("Inbox"), showInbox, { glyph: "inbox", onlyIcon: true, className: "rail-button" });
+  if (pending) inbox.append(node("span", "rail-badge", pending > 9 ? "9+" : String(pending)));
+  rail.append(inbox);
   for (const [id, label, glyph] of panels()) {
     if (isPi() && id !== "files") continue;
     const entry = button(label, () => setPanel(state.panel === id ? "" : id), { glyph, onlyIcon: true, className: "rail-button" });
@@ -1579,12 +1826,14 @@ async function boot() {
     return;
   }
   window.mygo.on("agentUpdate", receipt);
+  window.mygo.on("openSession", openFromNotification);
   const [language, platform] = await Promise.all([load("Language"), load("Platform")]);
   state.platform = platform || "darwin";
   document.documentElement.dataset.platform = state.platform;
   state.language = setLanguage(language);
   renderShell();
   state.folders = await load("Workspaces") || [];
+  void refreshInbox();
   const selected = state.folders.find((entry) => entry.directory === saved.get("lastWorkspace")) || state.folders[0];
   if (selected) activate(selected.directory, saved.get(lastSessionKey(selected.directory)));
   else {

@@ -82,6 +82,8 @@ func main() {
 	mygo.SetFrontend(frontend)
 	mygo.Bind(desktop)
 	mygo.App.OnQuit(closeRuntimes)
+	mygo.App.OnNotificationClick(desktop.OpenNotification)
+	mygo.App.OnDidBecomeActive(mygo.ClearNotifications)
 	mygo.App.WhenReady(func() {
 		if runtime.GOOS == "windows" && !mygo.WebViewAvailable() {
 			showWebViewError(desktop)
@@ -99,6 +101,7 @@ func main() {
 		}
 		win := mygo.NewWindow(options)
 		win.OnClosed(func() { mygo.App.Quit() })
+		desktop.attachWindow(win)
 		mygo.App.OnSecondInstance(func([]string, string) { win.Focus() })
 		for id, runtime := range desktop.runtimes {
 			go watch(ctx, id, runtime, win)

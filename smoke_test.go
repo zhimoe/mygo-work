@@ -340,6 +340,42 @@ modal.dispatchEvent(new MouseEvent("click", {clientX: 1, clientY: 1}));`); err !
 	if err := await("stop interrupts the model", `document.querySelector(".footer")?.innerText.includes("Ready for new tasks")`); err != nil {
 		return err
 	}
+	if err := send("Smoke stop"); err != nil {
+		return err
+	}
+	if err := await("second run streams while the composer stays available", `document.querySelector(".transcript")?.innerText.includes("Streaming in progress") && document.querySelector(".footer")?.innerText.includes("Task in progress")`); err != nil {
+		return err
+	}
+	if err := eval(`const field = document.querySelector(".composer textarea"); field.value = "Smoke write"; field.dispatchEvent(new Event("input")); field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`); err != nil {
+		return err
+	}
+	if err := await("message queued while the task runs", `document.querySelector(".queue-item")?.innerText.includes("Smoke write") && document.querySelector(".queue-item")?.innerText.includes("Queued")`); err != nil {
+		return err
+	}
+	if err := click("Stop"); err != nil {
+		return err
+	}
+	if err := await("queued message starts after the task settles", `document.querySelector(".callout")?.innerText.includes("Permission requested · edit")`); err != nil {
+		return err
+	}
+	if err := click("Allow once"); err != nil {
+		return err
+	}
+	if err := await("queued message produced a second result", `[...document.querySelectorAll(".message.assistant")].filter(element => element.innerText.includes("Smoke file created")).length >= 2`); err != nil {
+		return err
+	}
+	if err := click("Inbox"); err != nil {
+		return err
+	}
+	if err := await("inbox lists the finished task", `document.querySelector("dialog .picker-item")?.innerText.includes("Smoke workspace task") && document.querySelector("dialog .picker-item")?.innerText.includes("Finished")`); err != nil {
+		return err
+	}
+	if err := click("Clear finished"); err != nil {
+		return err
+	}
+	if err := await("clearing finished tasks closes the empty inbox", `!document.querySelector("dialog").open && document.querySelector(".rail-badge") === null`); err != nil {
+		return err
+	}
 	if err := click("Session actions"); err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 
@@ -23,6 +24,10 @@ type Desktop struct {
 	code     *opencode.Process
 	runtimes map[string]agent.Runtime
 	prefs    *preferences
+
+	windowMu    sync.Mutex
+	window      *mygo.Window
+	pendingOpen *notifyRef
 }
 
 func (d *Desktop) runtime(directory string) (agent.Runtime, error) {
