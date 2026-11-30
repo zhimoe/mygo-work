@@ -11,9 +11,11 @@ import (
 )
 
 type Folder struct {
-	Directory string `json:"directory"`
-	Name      string `json:"name"`
-	Runtime   string `json:"runtime"`
+	Directory  string `json:"directory"`
+	Name       string `json:"name"`
+	Runtime    string `json:"runtime"`
+	WorktreeOf string `json:"worktreeOf,omitempty"`
+	Branch     string `json:"branch,omitempty"`
 }
 
 type Store struct {
@@ -55,7 +57,25 @@ func (s *Store) Get(path string) (Folder, error) {
 	return Folder{}, errors.New("workspace is not registered")
 }
 
+// Dir is the application data directory the store was opened with.
+func (s *Store) Dir() string {
+	return filepath.Dir(s.path)
+}
+
 func (s *Store) Add(path, runtime string) (Folder, error) {
+	return s.add(path, Folder{Runtime: runtime})
+}
+
+// AddWorktree registers a folder that git created as a worktree of another
+// registered workspace.
+func (s *Store) AddWorktree(path, runtime, parent, branch string) (Folder, error) {
+	if parent == "" || branch == "" {
+		return Folder{}, errors.New("worktree metadata is incomplete")
+	}
+	return s.add(path, Folder{Runtime: runtime, WorktreeOf: parent, Branch: branch})
+}
+
+func (s *Store) add(path string, folder Folder) (Folder, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return Folder{}, err
@@ -73,12 +93,13 @@ func (s *Store) Add(path, runtime string) (Folder, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, folder := range s.folders {
-		if folder.Directory == real {
-			return folder, nil
+	for _, existing := range s.folders {
+		if existing.Directory == real {
+			return existing, nil
 		}
 	}
-	folder := Folder{Directory: real, Name: filepath.Base(real), Runtime: runtime}
+	folder.Directory = real
+	folder.Name = filepath.Base(real)
 	return folder, s.save(append(slices.Clone(s.folders), folder))
 }
 

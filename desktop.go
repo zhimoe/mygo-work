@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mygo-work/internal/agent"
+	"mygo-work/internal/git"
 	"mygo-work/internal/localfile"
 	"mygo-work/internal/opencode"
 	"mygo-work/internal/workspace"
@@ -67,6 +68,81 @@ func (d *Desktop) PickWorkspace(ctx context.Context) (*workspace.Folder, error) 
 
 func (d *Desktop) RenameWorkspace(dir, name string) error { return d.folders.Rename(dir, name) }
 func (d *Desktop) RemoveWorkspace(dir string) error       { return d.folders.Remove(dir) }
+
+// WorkspaceStatus describes the git state of a workspace for the sidebar and
+// workspace actions. Folders outside git report Git: false instead of an
+// error.
+type WorkspaceStatus struct {
+	Git     bool   `json:"git"`
+	Branch  string `json:"branch"`
+	Changes int    `json:"changes"`
+}
+
+func (d *Desktop) WorkspaceStatus(ctx context.Context, directory string) (WorkspaceStatus, error) {
+	if _, err := d.folders.Get(directory); err != nil {
+		return WorkspaceStatus{}, err
+	}
+	branch, err := git.Branch(ctx, directory)
+	if err != nil {
+		return WorkspaceStatus{}, nil
+	}
+	changes, err := git.Changes(ctx, directory)
+	if err != nil {
+		return WorkspaceStatus{Git: true, Branch: branch}, err
+	}
+	return WorkspaceStatus{Git: true, Branch: branch, Changes: changes}, nil
+}
+
+// NewWorktreeTask creates a git worktree on a new branch and registers it as a
+// workspace so a task can run without touching the parent checkout.
+func (d *Desktop) NewWorktreeTask(ctx context.Context, directory, name string) (*workspace.Folder, error) {
+	parent, err := d.folders.Get(directory)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := git.TopLevel(ctx, parent.Directory)
+	if err != nil {
+		return nil, errors.New("worktrees need a git repository")
+	}
+	if err := git.RequireCommits(ctx, repo); err != nil {
+		return nil, err
+	}
+	slug := git.Slug(name)
+	branch, err := git.UniqueBranch(ctx, repo, "mygo-work/"+slug)
+	if err != nil {
+		return nil, err
+	}
+	path := git.UniquePath(filepath.Join(d.folders.Dir(), "worktrees", git.Slug(filepath.Base(repo))+"-"+slug))
+	if err := git.AddWorktree(ctx, repo, path, branch); err != nil {
+		return nil, err
+	}
+	created, err := d.folders.AddWorktree(path, cmp.Or(parent.Runtime, openCodeID), parent.Directory, branch)
+	if err != nil {
+		_ = git.RemoveWorktree(ctx, repo, path)
+		return nil, err
+	}
+	return &created, nil
+}
+
+// RemoveWorktree deletes the working tree and unregisters it. The branch stays
+// in the repository.
+func (d *Desktop) RemoveWorktree(ctx context.Context, directory string) error {
+	folder, err := d.folders.Get(directory)
+	if err != nil {
+		return err
+	}
+	if folder.WorktreeOf == "" {
+		return errors.New("workspace is not a worktree")
+	}
+	repo, err := git.TopLevel(ctx, folder.WorktreeOf)
+	if err != nil {
+		return err
+	}
+	if err := git.RemoveWorktree(ctx, repo, folder.Directory); err != nil {
+		return err
+	}
+	return d.folders.Remove(directory)
+}
 
 func (d *Desktop) PickAttachments(ctx context.Context, dir string) ([]agent.Attachment, error) {
 	if _, err := d.folders.Get(dir); err != nil {

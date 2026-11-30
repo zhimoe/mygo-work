@@ -299,6 +299,12 @@ function renderSidebar() {
     row.firstElementChild.classList.add("truncate");
     row.prepend(node("span", "orb"));
     row.append(node("span", "spacer"));
+    if (folder.worktreeOf) {
+      const parent = state.folders.find((item) => item.directory === folder.worktreeOf);
+      const tag = node("small", "worktree-tag", folder.branch?.split("/").at(-1) || tr("Worktree"));
+      tag.title = tr("Worktree of {workspace}", { workspace: parent?.name || folder.worktreeOf });
+      row.append(tag);
+    }
     if (folder.runtime === "pi") row.append(node("small", "", "Pi"));
     row.append(icon(expanded ? "chevron-down" : "chevron-right"));
     row.setAttribute("aria-expanded", String(expanded));
@@ -1340,7 +1346,7 @@ function enginePicker(folder, label) {
   return picker;
 }
 
-function workspaceActions(folder) {
+async function workspaceActions(folder) {
   const content = showDialog(folder.name);
   content.append(node("p", "", folder.directory));
   const list = node("div", "picker-list");
@@ -1368,6 +1374,42 @@ function workspaceActions(folder) {
     }, { glyph: "x", className: "picker-item destructive" }),
   );
   content.append(list);
+  const status = await load("WorkspaceStatus", folder.directory);
+  if (!content.isConnected) return;
+  if (status) {
+    content.insertBefore(node("p", "", status.git
+      ? tr("Git branch {branch} · {count} changed files", { branch: status.branch, count: status.changes })
+      : tr("Not a git repository.")), list);
+    if (status.git) {
+      list.prepend(button(tr("New task in worktree"), () => {
+        dialog.close();
+        createWorktree(folder);
+      }, { glyph: "git-compare", className: "picker-item" }));
+    }
+  }
+  if (folder.worktreeOf) {
+    list.append(button(tr("Remove worktree"), () => {
+      confirmAction(tr("Remove worktree?"), tr("This deletes the worktree folder and uncommitted changes. Its branch remains in git."), async () => {
+        const parent = state.folders.find((item) => item.directory === folder.worktreeOf);
+        await call("RemoveWorktree", folder.directory);
+        state.folders = await call("Workspaces") || [];
+        state.expanded.delete(folder.directory);
+        if (state.directory === folder.directory) activate(parent?.directory || state.folders[0]?.directory || "");
+        else renderSidebar();
+      }, tr("Remove worktree"));
+    }, { glyph: "trash-2", className: "picker-item destructive" }));
+  }
+}
+
+function createWorktree(folder) {
+  const name = input("text", "", tr("Worktree name"));
+  promptForm(tr("New task in worktree"), [field(tr("Worktree name"), name)], async () => {
+    const created = await call("NewWorktreeTask", folder.directory, name.value);
+    state.folders = await call("Workspaces") || [];
+    state.expanded.add(created.directory);
+    activate(created.directory);
+    composerInput.focus();
+  }, tr("Create worktree"));
 }
 
 function sessionActions(directory, session) {

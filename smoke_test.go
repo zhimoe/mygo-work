@@ -91,6 +91,23 @@ func TestDesktop(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, "opencode.json"), []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required by the worktree smoke test")
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", project}, args...)...)
+		cmd.Env = append(cmd.Environ(), "GIT_AUTHOR_NAME=Smoke", "GIT_AUTHOR_EMAIL=smoke@example.com",
+			"GIT_COMMITTER_NAME=Smoke", "GIT_COMMITTER_EMAIL=smoke@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "smoke@example.com")
+	runGit("config", "user.name", "Smoke")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "initial")
 
 	for _, stage := range []string{"run", "restore"} {
 		ctx, cancel := context.WithTimeout(t.Context(), 85*time.Second)
@@ -242,9 +259,51 @@ modal.dispatchEvent(new MouseEvent("click", {clientX: 1, clientY: 1}));`); err !
 		if err := eval(`const select = document.querySelector("#interface-language"); select.value = "zh-CN"; select.dispatchEvent(new Event("change"))`); err != nil {
 			return err
 		}
-		return await("switching back to Chinese retains conversation history", `document.documentElement.lang === "zh-CN" && document.querySelector(".dialog-head")?.textContent.trim() === "设置" && document.querySelector(".transcript")?.innerText.includes("Smoke file created")`)
+		if err := await("switching back to Chinese retains conversation history", `document.documentElement.lang === "zh-CN" && document.querySelector(".dialog-head")?.textContent.trim() === "设置" && document.querySelector(".transcript")?.innerText.includes("Smoke file created")`); err != nil {
+			return err
+		}
+		if err := eval(`const buttons = [...document.querySelectorAll(".group-header button[aria-label='工作区操作']")]; if (buttons.length !== 2) throw new Error("expected two workspaces"); buttons.at(-1).click()`); err != nil {
+			return err
+		}
+		if err := await("worktree actions available", `document.querySelector("dialog")?.innerText.includes("移除 worktree")`); err != nil {
+			return err
+		}
+		if err := click("移除 worktree"); err != nil {
+			return err
+		}
+		if err := await("worktree removal asks for confirmation", `document.querySelector("dialog")?.innerText.includes("未提交")`); err != nil {
+			return err
+		}
+		if err := click("移除 worktree"); err != nil {
+			return err
+		}
+		return await("worktree removed from the sidebar", `document.querySelectorAll(".group").length === 1 && !document.querySelector(".worktree-tag")`)
 	}
 	if err := await("workspace model in composer", `document.querySelector(".composer .model")?.innerText.includes("Fixture Model")`); err != nil {
+		return err
+	}
+	if err := click("Workspace actions"); err != nil {
+		return err
+	}
+	if err := await("workspace actions shows the git branch", `document.querySelector("dialog")?.innerText.includes("Git branch")`); err != nil {
+		return err
+	}
+	if err := click("New task in worktree"); err != nil {
+		return err
+	}
+	if err := eval(`document.querySelector("dialog form input").value = "Smoke task"`); err != nil {
+		return err
+	}
+	if err := click("Create worktree"); err != nil {
+		return err
+	}
+	if err := await("worktree workspace created as a draft", `document.querySelectorAll(".group").length === 2 && document.querySelector(".worktree-tag")?.textContent === "smoke-task" && document.querySelector(".stage")?.classList.contains("draft")`); err != nil {
+		return err
+	}
+	if err := click("Work"); err != nil {
+		return err
+	}
+	if err := await("returned to the parent workspace", `document.querySelector(".titlebar .context")?.textContent === "Work" && document.querySelectorAll(".group").length === 2`); err != nil {
 		return err
 	}
 	if err := click("Files"); err != nil {

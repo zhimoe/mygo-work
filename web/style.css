@@ -121,6 +121,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .group-list .side-row { min-height: 31px; font-size: 13px; }
 .group-list .i-plus { width: 14px; height: 14px; flex-basis: 14px; }
 .group-list .new-task { color: var(--muted); }
+.worktree-tag {
+  max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 4px; border-radius: 4px; background: var(--subtle);
+  font-size: 10px; color: var(--muted);
+}
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row .side-row { min-width: 0; flex: 1; }
 .session-row:not(:hover):not(:focus-within) .row-more, .group-header:not(:hover):not(:focus-within) .row-more { opacity: 0; }
