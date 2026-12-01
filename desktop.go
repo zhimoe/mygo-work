@@ -4,16 +4,21 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 
 	"mygo-work/internal/agent"
+	"mygo-work/internal/checkpoint"
 	"mygo-work/internal/git"
 	"mygo-work/internal/localfile"
 	"mygo-work/internal/opencode"
@@ -21,10 +26,11 @@ import (
 )
 
 type Desktop struct {
-	folders  *workspace.Store
-	code     *opencode.Process
-	runtimes map[string]agent.Runtime
-	prefs    *preferences
+	folders     *workspace.Store
+	code        *opencode.Process
+	runtimes    map[string]agent.Runtime
+	prefs       *preferences
+	checkpoints *checkpoint.Store
 
 	windowMu    sync.Mutex
 	window      *mygo.Window
@@ -293,6 +299,7 @@ func (d *Desktop) Prompt(ctx context.Context, dir, id string, prompt agent.Promp
 	if strings.TrimSpace(prompt.Text) == "" && len(prompt.Files) == 0 && len(prompt.Skills) == 0 {
 		return errors.New("enter a task or add an attachment")
 	}
+	d.saveCheckpoint(ctx, dir, id, prompt.Text)
 	r, err := d.runtime(dir)
 	if err != nil {
 		return err
@@ -393,6 +400,82 @@ func (d *Desktop) CreatePR(ctx context.Context, dir, title, body string) (string
 		return "", err
 	}
 	return git.CreatePullRequest(ctx, dir, title, body)
+}
+
+// Checkpoints lists the snapshots saved before tasks in a session, newest
+// first.
+func (d *Desktop) Checkpoints(ctx context.Context, dir, session string) ([]checkpoint.Checkpoint, error) {
+	if _, err := d.folders.Get(dir); err != nil {
+		return nil, err
+	}
+	if d.checkpoints == nil || session == "" {
+		return nil, nil
+	}
+	return d.checkpoints.List(dir, session), nil
+}
+
+// RestoreCheckpoint sets tracked files back to a snapshot. A snapshot of the
+// current state is taken first so the restore itself can be undone.
+func (d *Desktop) RestoreCheckpoint(ctx context.Context, dir, session, id string) error {
+	folder, err := d.folders.Get(dir)
+	if err != nil {
+		return err
+	}
+	if d.checkpoints == nil || session == "" {
+		return errors.New("checkpoints are unavailable")
+	}
+	snapshot, ok := d.checkpoints.Get(dir, session, id)
+	if !ok {
+		return errors.New("checkpoint not found")
+	}
+	d.saveCheckpoint(ctx, dir, session, "Before restoring a checkpoint")
+	return git.RestoreSnapshot(ctx, folder.Directory, snapshot.SHA)
+}
+
+// saveCheckpoint is best effort: a task still runs when git is unavailable or
+// the snapshot fails.
+func (d *Desktop) saveCheckpoint(ctx context.Context, directory, session, prompt string) {
+	if d.checkpoints == nil || session == "" {
+		return
+	}
+	folder, err := d.folders.Get(directory)
+	if err != nil {
+		return
+	}
+	if _, err := git.TopLevel(ctx, folder.Directory); err != nil {
+		return
+	}
+	if err := git.RequireCommits(ctx, folder.Directory); err != nil {
+		return
+	}
+	now := time.Now()
+	ref := fmt.Sprintf("refs/mygo/checkpoints/%s/%d", checkpoint.Token(directory, session), now.UnixNano())
+	sha, err := git.Snapshot(ctx, folder.Directory, ref)
+	if err != nil {
+		log.Printf("checkpoint %s: %v", session, err)
+		return
+	}
+	entry := checkpoint.Checkpoint{
+		ID: strconv.FormatInt(now.UnixNano(), 10), SHA: sha, Ref: ref, At: now.UnixMilli(),
+		Prompt: checkpointPreview(prompt),
+	}
+	pruned, err := d.checkpoints.Add(directory, session, entry)
+	if err != nil {
+		log.Printf("checkpoint %s: %v", session, err)
+		return
+	}
+	for _, old := range pruned {
+		_ = git.DeleteSnapshotRef(context.WithoutCancel(ctx), folder.Directory, old.Ref)
+	}
+}
+
+func checkpointPreview(prompt string) string {
+	prompt = strings.Join(strings.Fields(prompt), " ")
+	runes := []rune(prompt)
+	if len(runes) > 160 {
+		return string(runes[:160]) + "…"
+	}
+	return prompt
 }
 
 func (d *Desktop) Catalog(ctx context.Context, dir string) (opencode.Catalog, error) {

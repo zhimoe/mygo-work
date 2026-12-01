@@ -25,10 +25,15 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 // runRaw leaves the output untouched. Porcelain status codes start with a
 // space when only the work tree changed, so trimming would corrupt them.
 func runRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	return runRawEnv(ctx, dir, nil, args...)
+}
+
+func runRawEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-C", dir}, args...)...)
 	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(cmd.Env, env...)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
@@ -42,6 +47,11 @@ func runRaw(ctx context.Context, dir string, args ...string) (string, error) {
 		return "", errors.New(detail)
 	}
 	return out.String(), nil
+}
+
+func runEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	out, err := runRawEnv(ctx, dir, env, args...)
+	return strings.TrimSpace(out), err
 }
 
 // TopLevel returns the root of the repository containing dir.

@@ -1204,6 +1204,36 @@ function chooseVariant() {
   }, model.variant || "");
 }
 
+async function showCheckpoints(directory, session) {
+  const wrap = showDialog(tr("Checkpoints"));
+  wrap.append(node("p", "", tr("Loading…")));
+  try {
+    const items = await call("Checkpoints", directory, session.id);
+    if (!wrap.isConnected) return;
+    wrap.replaceChildren();
+    if (!items?.length) {
+      wrap.append(node("p", "empty-panel", tr("No checkpoints yet. One is saved before each task.")));
+      return;
+    }
+    const list = node("div", "picker-list");
+    for (const item of items) {
+      const row = node("div", "checkpoint-row");
+      const meta = node("div", "checkpoint-meta");
+      meta.append(node("strong", "", new Date(item.at).toLocaleString()), node("span", "truncate", item.prompt || tr("Task")));
+      const restore = button(tr("Restore"), () => confirmAction(tr("Restore checkpoint?"), tr("Restores tracked files to this checkpoint. Files created later stay on disk."), async () => {
+        await call("RestoreCheckpoint", directory, session.id, item.id);
+        report(tr("Checkpoint restored."));
+        void renderPanel();
+      }, tr("Restore")), { className: "secondary" });
+      row.append(meta, restore);
+      list.append(row);
+    }
+    wrap.append(list);
+  } catch (error) {
+    if (wrap.isConnected) wrap.replaceChildren(node("p", "destructive", errorLabel(error?.message || String(error))));
+  }
+}
+
 function showInbox() {
   const wrap = showDialog(tr("Inbox"));
   const entries = [...state.statuses.values()]
@@ -1441,6 +1471,10 @@ function sessionActions(directory, session) {
         dialog.close();
       } catch (error) { report(error); }
     }, { glyph: session.archived ? "rotate-ccw" : "archive", className: "picker-item" }),
+    button(tr("Checkpoints"), () => {
+      dialog.close();
+      showCheckpoints(directory, session);
+    }, { glyph: "rotate-ccw", className: "picker-item" }),
     button(tr("Delete session"), () => confirmAction(tr("Delete session?"), tr("This permanently removes the task and its conversation history."), async () => {
       if (state.active.has(session.id)) await call("Interrupt", directory, session.id);
       await call("Delete", directory, session.id);

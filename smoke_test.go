@@ -423,6 +423,18 @@ modal.dispatchEvent(new MouseEvent("click", {clientX: 1, clientY: 1}));`); err !
 	if err := await("queued message produced a second result", `[...document.querySelectorAll(".message.assistant")].filter(element => element.innerText.includes("Smoke file created")).length >= 2`); err != nil {
 		return err
 	}
+	if err := click("Session actions"); err != nil {
+		return err
+	}
+	if err := click("Checkpoints"); err != nil {
+		return err
+	}
+	if err := await("checkpoints saved before each task", `document.querySelectorAll("dialog .checkpoint-row").length >= 2 && document.querySelector("dialog")?.innerText.includes("Restore")`); err != nil {
+		return err
+	}
+	if err := click("Close"); err != nil {
+		return err
+	}
 	if err := click("Changes"); err != nil {
 		return err
 	}

@@ -307,6 +307,11 @@ dialog::backdrop { background: #14151b38; }
   .dot.running { animation: none; }
 }
 .filter-line { display: flex; align-items: center; gap: 5px; margin: 8px 0; color: var(--muted); }
+.checkpoint-row { display: flex; align-items: center; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+.checkpoint-meta { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.checkpoint-meta strong { font-weight: 550; font-size: 12px; }
+.checkpoint-meta span { color: var(--muted); font-size: 12px; }
+.checkpoint-row .secondary { flex: 0 0 auto; min-height: 26px; padding: 3px 8px; }
 .i-chevron-up { mask-image: url("/icons/chevron-up.png"); }
 .file-edit-actions { display: flex; gap: 4px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); }
 .file-editor { width: 100%; height: min(66vh, 600px); padding: 10px; font: 12px/1.55 ui-monospace, monospace; border: none; background: transparent; }

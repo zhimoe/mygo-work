@@ -14,6 +14,7 @@ import (
 	_ "github.com/egoist/mygo/locales/zh-Hans"
 
 	"mygo-work/internal/agent"
+	"mygo-work/internal/checkpoint"
 	"mygo-work/internal/opencode"
 	"mygo-work/internal/pi"
 	"mygo-work/internal/workspace"
@@ -78,7 +79,11 @@ func main() {
 		}
 	}
 	defer closeRuntimes()
-	desktop := &Desktop{folders: folders, prefs: prefs, code: process, runtimes: runtimes}
+	checkpoints, err := checkpoint.Open(dir)
+	if err != nil {
+		log.Printf("checkpoints: %v", err)
+	}
+	desktop := &Desktop{folders: folders, prefs: prefs, code: process, runtimes: runtimes, checkpoints: checkpoints}
 	mygo.SetFrontend(frontend)
 	mygo.Bind(desktop)
 	mygo.App.OnQuit(closeRuntimes)
