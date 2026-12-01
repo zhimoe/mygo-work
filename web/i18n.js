@@ -84,6 +84,8 @@ const chinese = {
   "Connect a provider": "连接模型供应商",
   "Model effort": "推理强度",
   "Search by session title": "按会话标题搜索",
+  "Search session titles and messages": "搜索会话标题和消息",
+  "Loading files…": "正在加载文件…",
   "Archived sessions": "已归档会话",
   "Searching…": "正在搜索…",
   "No sessions found.": "没有找到会话。",

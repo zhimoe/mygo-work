@@ -74,6 +74,12 @@ type History struct {
 	Previous string    `json:"previous"`
 }
 
+// SearchHit is a session whose title or latest messages match a search.
+type SearchHit struct {
+	Session Session `json:"session"`
+	Snippet string  `json:"snippet"`
+}
+
 type Permission struct {
 	ID        string   `json:"id"`
 	Action    string   `json:"action"`
@@ -146,6 +152,7 @@ type SessionPatch struct {
 type Runtime interface {
 	Version(context.Context) (string, error)
 	Sessions(context.Context, string, bool, string) ([]Session, error)
+	Search(context.Context, string, bool, string) ([]SearchHit, error)
 	Create(context.Context, string, Prompt) (Session, error)
 	Update(context.Context, string, SessionPatch) error
 	Delete(context.Context, string) error

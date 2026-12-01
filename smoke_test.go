@@ -282,6 +282,27 @@ modal.dispatchEvent(new MouseEvent("click", {clientX: 1, clientY: 1}));`); err !
 	if err := await("workspace model in composer", `document.querySelector(".composer .model")?.innerText.includes("Fixture Model")`); err != nil {
 		return err
 	}
+	if err := eval(`const field = document.querySelector(".composer textarea"); field.value = "Look at @sam"; field.dispatchEvent(new Event("input"))`); err != nil {
+		return err
+	}
+	if err := await("file mentions suggest workspace files", `document.querySelector(".suggest .suggest-item")?.innerText.includes("sample.csv")`); err != nil {
+		return err
+	}
+	if err := eval(`[...document.querySelectorAll(".suggest .suggest-item")].find(button => button.innerText.includes("sample.csv"))?.click()`); err != nil {
+		return err
+	}
+	if err := await("mention inserted into the composer", `document.querySelector(".composer textarea").value.includes("@sample.csv ")`); err != nil {
+		return err
+	}
+	if err := eval(`const field = document.querySelector(".composer textarea"); field.value = "/new"; field.dispatchEvent(new Event("input"))`); err != nil {
+		return err
+	}
+	if err := await("slash commands are suggested", `document.querySelector(".suggest .suggest-item")?.innerText.includes("New task")`); err != nil {
+		return err
+	}
+	if err := eval(`const field = document.querySelector(".composer textarea"); field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); field.value = ""; field.dispatchEvent(new Event("input"))`); err != nil {
+		return err
+	}
 	if err := click("Workspace actions"); err != nil {
 		return err
 	}
@@ -387,6 +408,15 @@ modal.dispatchEvent(new MouseEvent("click", {clientX: 1, clientY: 1}));`); err !
 	if err := await("task settled", `document.querySelector(".footer")?.innerText.includes("Ready for new tasks")`); err != nil {
 		return err
 	}
+	if err := eval(`const field = document.querySelector(".composer textarea"); field.focus(); field.setSelectionRange(0, 0); field.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }))`); err != nil {
+		return err
+	}
+	if err := await("input history recalls the previous task", `document.querySelector(".composer textarea").value === "Smoke write"`); err != nil {
+		return err
+	}
+	if err := eval(`const field = document.querySelector(".composer textarea"); field.value = ""; field.dispatchEvent(new Event("input"))`); err != nil {
+		return err
+	}
 	if err := send("Smoke stop"); err != nil {
 		return err
 	}
@@ -421,6 +451,18 @@ modal.dispatchEvent(new MouseEvent("click", {clientX: 1, clientY: 1}));`); err !
 		return err
 	}
 	if err := await("queued message produced a second result", `[...document.querySelectorAll(".message.assistant")].filter(element => element.innerText.includes("Smoke file created")).length >= 2`); err != nil {
+		return err
+	}
+	if err := click("Search sessions"); err != nil {
+		return err
+	}
+	if err := eval(`const field = document.querySelector("dialog .search-input"); field.value = "Smoke file created"; field.dispatchEvent(new Event("input"))`); err != nil {
+		return err
+	}
+	if err := await("session search matches message content", `document.querySelector("dialog .search-snippet")?.innerText.includes("Smoke file created")`); err != nil {
+		return err
+	}
+	if err := click("Close"); err != nil {
 		return err
 	}
 	if err := click("Session actions"); err != nil {

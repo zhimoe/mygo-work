@@ -152,7 +152,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .suggestion .icon { color: var(--quiet); width: 14px; height: 14px; flex-basis: 14px; }
 .composer {
   background: var(--raised); border: 1px solid var(--line); border-radius: 18px;
-  padding: 12px 12px 9px; box-shadow: var(--shadow);
+  padding: 12px 12px 9px; box-shadow: var(--shadow); position: relative;
 }
 .composer textarea { border: 0; outline: 0; width: 100%; min-height: 56px; max-height: 144px; line-height: 1.5; resize: none; background: transparent; padding: 3px 4px; }
 .composer textarea::placeholder { color: var(--quiet); }
@@ -256,6 +256,21 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .changes-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
 .changes-toolbar .primary { min-height: 28px; padding: 4px 10px; }
 .tool .actions { padding: 2px 0 8px; }
+.suggest {
+  position: absolute; left: 8px; right: 8px; bottom: calc(100% + 8px); z-index: 4;
+  max-height: 264px; overflow: auto; padding: 4px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+}
+.suggest-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px;
+  padding: 4px 7px; border-radius: 6px; text-align: left; font-size: 13px;
+}
+.suggest-item .truncate { min-width: 0; flex: 1; }
+.suggest-item small { margin-left: auto; color: var(--muted); white-space: nowrap; }
+.suggest-item.selected { background: var(--blue-soft); color: var(--blue); }
+.suggest-empty { padding: 8px; color: var(--muted); font-size: 12px; }
+.search-hit { flex-wrap: wrap; }
+.search-hit .search-snippet { flex-basis: 100%; margin-left: 0; color: var(--muted); white-space: normal; }
 .queue { display: grid; gap: 3px; margin: 0 0 5px; }
 .queue-item {
   display: flex; align-items: center; gap: 6px; min-height: 28px;

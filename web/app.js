@@ -1,4 +1,5 @@
 import { errorLabel, setLanguage, toolLabel, tr } from "./i18n.js";
+import { filterCommands, filterFiles, mentionContext, replaceToken, slashContext } from "./prompt.mjs";
 import { button, field, icon, iconButton, input, markdown, node, saved } from "./ui.js";
 
 const call = (method, ...args) => window.mygo.call("Desktop." + method, ...args);
@@ -9,7 +10,7 @@ const state = {
   folders: [], sessions: new Map(), expanded: new Set(), options: new Map(), threads: new Map(), drafts: new Map(),
   directory: "", session: "", panel: "", sidebar: saved.get("sidebar") !== "hidden",
   platform: "darwin", language: "zh-CN", version: "", engineError: "", connected: false, active: new Set(), submitting: new Set(),
-  statuses: new Map(), filePath: ".", previewPath: "", editing: false,
+  statuses: new Map(), files: new Map(), filePath: ".", previewPath: "", editing: false,
 };
 
 const sidebar = node("aside", "sidebar");
@@ -172,6 +173,7 @@ function noteEvent(event) {
   const previous = statusFor(directory, id);
   const wasRunning = previous === "running" || previous === "attention" || state.active.has(id);
   if (!wasRunning) return;
+  state.files.delete(directory);
   state.active.delete(id);
   setStatus(directory, id, "done");
   if (previous !== "done") {
@@ -186,6 +188,8 @@ const currentSession = () => (state.sessions.get(state.directory) || []).find((s
   || threadFor().session;
 
 function activate(directory, id = "") {
+  closeSuggestions();
+  historyCursor = null;
   if (directory !== state.directory) {
     state.filePath = ".";
     state.previewPath = "";
@@ -389,7 +393,9 @@ const chips = node("div", "chips");
 const composerInput = node("textarea");
 composerInput.rows = 2;
 const controls = node("div", "composer-row");
-composer.append(queueList, chips, composerInput, controls);
+const suggestBox = node("div", "suggest");
+suggestBox.hidden = true;
+composer.append(queueList, chips, composerInput, controls, suggestBox);
 
 const suggestions = () => [
   [tr("Summarize a document"), tr("Summarize the main points of the documents I attach. Include any decisions and action items.")],
@@ -449,13 +455,235 @@ function resizeInput() {
   composerInput.rows = Math.min(6, Math.max(2, composerInput.value.split("\n").length));
 }
 
+const suggestion = { open: false, kind: "", items: [], selected: 0, token: null };
+let historyCursor = null;
+
+const slashCommands = () => [
+  { id: "new", label: tr("New task"), run: () => newTask() },
+  { id: "stop", label: tr("Stop"), run: () => { if (state.session) void interrupt(); } },
+  { id: "changes", label: tr("Changes"), run: () => setPanel("changes") },
+  { id: "files", label: tr("Files"), run: () => setPanel("files") },
+  { id: "inbox", label: tr("Inbox"), run: showInbox },
+  { id: "checkpoints", label: tr("Checkpoints"), run: () => { if (state.session) void showCheckpoints(state.directory, currentSession() || { id: state.session }); } },
+  { id: "settings", label: tr("Settings"), run: showSettings },
+  { id: "search", label: tr("Search sessions"), run: showSearch },
+];
+
+function closeSuggestions() {
+  suggestion.open = false;
+  suggestion.kind = "";
+  suggestion.items = [];
+  suggestion.selected = 0;
+  suggestion.token = null;
+  suggestBox.hidden = true;
+  suggestBox.replaceChildren();
+}
+
+function filesCache(directory) {
+  let entry = state.files.get(directory);
+  if (!entry) {
+    entry = { files: [], loading: true };
+    state.files.set(directory, entry);
+    call("ListFiles", directory).then((files) => {
+      entry.files = files || [];
+      entry.loading = false;
+      if (state.directory === directory) refreshSuggestions();
+    }).catch((error) => {
+      entry.loading = false;
+      state.files.delete(directory);
+      if (state.directory === directory) {
+        closeSuggestions();
+        report(error);
+      }
+    });
+  }
+  return entry;
+}
+
+function refreshSuggestions() {
+  if (!state.directory || dialog.open) {
+    closeSuggestions();
+    return;
+  }
+  const caret = composerInput.selectionStart ?? composerInput.value.length;
+  const slash = slashContext(composerInput.value, caret);
+  if (slash) {
+    const commands = filterCommands(slash.query, slashCommands());
+    showSuggestions("slash", commands.map((command) => ({ key: command.id, label: command.label, detail: "/" + command.id, command })), slash);
+    return;
+  }
+  const mention = mentionContext(composerInput.value, caret);
+  if (!mention) {
+    closeSuggestions();
+    return;
+  }
+  const cache = filesCache(state.directory);
+  if (cache.loading) {
+    showSuggestions("mention", [], mention, tr("Loading files…"));
+    return;
+  }
+  showSuggestions("mention", filterFiles(mention.query, cache.files).map((file) => ({ key: file, label: file })), mention);
+}
+
+function showSuggestions(kind, items, token, emptyLabel = "") {
+  suggestion.open = true;
+  suggestion.kind = kind;
+  suggestion.items = items;
+  suggestion.token = token;
+  suggestion.selected = 0;
+  suggestBox.hidden = false;
+  if (!items.length) {
+    suggestBox.replaceChildren(node("p", "suggest-empty", emptyLabel || tr("No results found.")));
+    return;
+  }
+  renderSuggestionRows();
+}
+
+function renderSuggestionRows() {
+  suggestBox.replaceChildren();
+  suggestion.items.forEach((item, index) => {
+    const row = node("button", "suggest-item" + (index === suggestion.selected ? " selected" : ""));
+    row.type = "button";
+    row.append(node("span", "truncate", item.label));
+    if (item.detail) row.append(node("small", "", item.detail));
+    row.addEventListener("mousedown", (event) => event.preventDefault());
+    row.onclick = () => chooseSuggestion(index);
+    suggestBox.append(row);
+  });
+}
+
+function moveSuggestion(delta) {
+  if (!suggestion.items.length) return;
+  suggestion.selected = (suggestion.selected + delta + suggestion.items.length) % suggestion.items.length;
+  renderSuggestionRows();
+}
+
+function chooseSuggestion(index = suggestion.selected) {
+  const item = suggestion.items[index];
+  if (!item) {
+    closeSuggestions();
+    return;
+  }
+  historyCursor = null;
+  if (suggestion.kind === "slash") {
+    closeSuggestions();
+    composerInput.value = "";
+    draftFor().text = "";
+    saved.set("draft:" + activeKey(), "");
+    resizeInput();
+    updateSubmit();
+    item.command.run();
+    composerInput.focus();
+    return;
+  }
+  const caret = composerInput.selectionStart ?? composerInput.value.length;
+  const result = replaceToken(composerInput.value, suggestion.token.start, caret, "@" + item.key + " ");
+  composerInput.value = result.value;
+  composerInput.setSelectionRange(result.caret, result.caret);
+  draftFor().text = result.value;
+  saved.set("draft:" + activeKey(), result.value);
+  resizeInput();
+  updateSubmit();
+  closeSuggestions();
+  composerInput.focus();
+}
+
+const historyKey = (directory = state.directory, id = state.session) => "history:" + activeKey(directory, id);
+
+function historyFor(directory = state.directory, id = state.session) {
+  try {
+    const items = JSON.parse(saved.get(historyKey(directory, id), "[]"));
+    return Array.isArray(items) ? items.filter((item) => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function pushHistory(directory, id, text) {
+  text = text.trim();
+  if (!text) return;
+  const items = historyFor(directory, id).filter((item) => item !== text);
+  items.push(text);
+  while (items.length > 50) items.shift();
+  saved.set(historyKey(directory, id), JSON.stringify(items));
+}
+
+function setComposerText(text) {
+  composerInput.value = text;
+  composerInput.setSelectionRange(text.length, text.length);
+  draftFor().text = text;
+  saved.set("draft:" + activeKey(), text);
+  resizeInput();
+  updateSubmit();
+  refreshSuggestions();
+}
+
+function moveHistory(delta) {
+  const key = historyKey();
+  const items = historyFor();
+  if (!items.length) return false;
+  if (!historyCursor || historyCursor.key !== key) {
+    if (delta > 0) return false;
+    historyCursor = { key, index: items.length, saved: composerInput.value };
+  }
+  const index = Math.min(items.length, Math.max(0, historyCursor.index + delta));
+  if (index === items.length) {
+    const savedText = historyCursor.saved;
+    historyCursor = null;
+    setComposerText(savedText);
+    return true;
+  }
+  historyCursor.index = index;
+  setComposerText(items[index]);
+  return true;
+}
+
 composerInput.addEventListener("input", () => {
   draftFor().text = composerInput.value;
   saved.set("draft:" + activeKey(), composerInput.value);
+  historyCursor = null;
   resizeInput();
   updateSubmit();
+  refreshSuggestions();
+});
+composerInput.addEventListener("click", refreshSuggestions);
+composerInput.addEventListener("keyup", (event) => {
+  if (!["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(event.key)) refreshSuggestions();
 });
 composerInput.addEventListener("keydown", (event) => {
+  if (suggestion.open) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      moveSuggestion(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSuggestions();
+      return;
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      event.preventDefault();
+      chooseSuggestion();
+      return;
+    }
+  }
+  if (!suggestion.open && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+    const atStart = composerInput.selectionStart === 0 && composerInput.selectionEnd === 0;
+    if (event.key === "ArrowUp" && (atStart || historyCursor)) {
+      if (moveHistory(-1)) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (event.key === "ArrowDown" && historyCursor) {
+      if (moveHistory(1)) {
+        event.preventDefault();
+        return;
+      }
+    }
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     if (!submitButton?.disabled) void send();
@@ -580,6 +808,7 @@ async function send() {
     composerInput.value = "";
     resizeInput();
     renderComposerMeta();
+    pushHistory(directory, id, payload.text);
     report(tr("Task queued. It will run when the current task finishes."));
     return;
   }
@@ -607,6 +836,7 @@ async function send() {
     draft.skills = draft.skills.filter((item) => !payload.skills.includes(item.id));
     state.active.add(id);
     setStatus(directory, id, "running");
+    pushHistory(directory, id, payload.text);
     state.submitting.delete(originalKey);
     if (state.directory === directory && state.session === originalId) {
       if (!originalId) openSession(directory, threadFor(directory, id).session);
@@ -1278,9 +1508,10 @@ function showInbox() {
 function showSearch() {
   if (!state.folders.length) return;
   const wrap = showDialog(tr("Search sessions"));
-  const search = input("search", "", tr("Search by session title"));
+  const placeholder = tr("Search session titles and messages");
+  const search = input("search", "", placeholder);
   search.className = "search-input";
-  search.setAttribute("aria-label", tr("Search by session title"));
+  search.setAttribute("aria-label", placeholder);
   const archive = input("checkbox");
   const filter = node("label", "filter-line");
   filter.append(archive, document.createTextNode(tr("Archived sessions")));
@@ -1292,18 +1523,24 @@ function showSearch() {
     list.replaceChildren(node("p", "", tr("Searching…")));
     try {
       const query = search.value.trim();
-      const folders = await Promise.all(state.folders.map(async (folder) => ({
-        folder, sessions: await call("Sessions", folder.directory, archive.checked, query),
-      })));
+      const folders = await Promise.all(state.folders.map(async (folder) => {
+        if (!query) {
+          const sessions = await call("Sessions", folder.directory, archive.checked, "");
+          return { folder, hits: (sessions || []).map((session) => ({ session, snippet: "" })) };
+        }
+        const hits = await call("SearchSessions", folder.directory, query, archive.checked);
+        return { folder, hits: hits || [] };
+      }));
       if (!wrap.isConnected || generation !== current) return;
       list.replaceChildren();
-      for (const { folder, sessions } of folders) {
-        for (const session of sessions || []) {
-          const row = button(session.title || tr("Untitled session"), () => {
+      for (const { folder, hits } of folders) {
+        for (const hit of hits) {
+          const row = button(hit.session.title || tr("Untitled session"), () => {
             dialog.close();
-            openSession(folder.directory, session);
-          }, { className: "picker-item" });
+            openSession(folder.directory, hit.session);
+          }, { className: "picker-item search-hit" });
           row.append(node("small", "truncate", folder.name));
+          if (hit.snippet) row.append(node("small", "search-snippet", hit.snippet));
           list.append(row);
         }
       }
@@ -1315,7 +1552,7 @@ function showSearch() {
   search.addEventListener("input", () => {
     generation++;
     clearTimeout(timer);
-    timer = setTimeout(update, 180);
+    timer = setTimeout(update, 300);
   });
   archive.addEventListener("change", update);
   search.addEventListener("keydown", (event) => {
