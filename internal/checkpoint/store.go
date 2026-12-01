@@ -74,6 +74,20 @@ func (s *Store) Get(directory, session, id string) (Checkpoint, bool) {
 	return Checkpoint{}, false
 }
 
+// Delete removes a session's checkpoints and returns them so their refs can
+// be deleted too.
+func (s *Store) Delete(directory, session string) ([]Checkpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := key(directory, session)
+	items := slices.Clone(s.entries[k])
+	if len(items) == 0 {
+		return nil, nil
+	}
+	delete(s.entries, k)
+	return items, s.saveLocked()
+}
+
 // Add stores a checkpoint and returns the ones that fell out of the retention
 // window, oldest first. Their refs should be deleted.
 func (s *Store) Add(directory, session string, cp Checkpoint) ([]Checkpoint, error) {

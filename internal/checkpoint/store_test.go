@@ -44,6 +44,40 @@ func TestStoreRetentionAndReopen(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionCheckpoints(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Add("/repo", "a", Checkpoint{ID: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Add("/repo", "b", Checkpoint{ID: "2"}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := store.Delete("/repo", "a")
+	if err != nil || len(removed) != 1 || removed[0].ID != "1" {
+		t.Fatalf("Delete() = %+v, %v", removed, err)
+	}
+	if items := store.List("/repo", "a"); len(items) != 0 {
+		t.Fatalf("session a still has checkpoints: %+v", items)
+	}
+	if items := store.List("/repo", "b"); len(items) != 1 {
+		t.Fatalf("session b lost its checkpoint: %+v", items)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := reopened.List("/repo", "a"); len(items) != 0 {
+		t.Fatalf("deleted checkpoints came back after reopen: %+v", items)
+	}
+	if removed, err := store.Delete("/repo", "missing"); err != nil || removed != nil {
+		t.Fatalf("Delete(missing) = %+v, %v", removed, err)
+	}
+}
+
 func TestTokenIsStable(t *testing.T) {
 	if Token("/repo", "a") != Token("/repo", "a") {
 		t.Fatal("Token is not stable")

@@ -275,7 +275,13 @@ func CreatePullRequest(ctx context.Context, dir, title, body string) (string, er
 	if _, err := run(ctx, top, "push", "--set-upstream", "origin", "HEAD"); err != nil {
 		return "", err
 	}
-	out, err := runGH(ctx, top, "pr", "create", "--title", strings.TrimSpace(title), "--body", strings.TrimSpace(body))
+	args := []string{"pr", "create", "--title", strings.TrimSpace(title)}
+	if strings.TrimSpace(body) == "" {
+		args = append(args, "--fill")
+	} else {
+		args = append(args, "--body", strings.TrimSpace(body))
+	}
+	out, err := runGH(ctx, top, args...)
 	if err != nil {
 		return "", err
 	}

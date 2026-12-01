@@ -1,13 +1,23 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"mygo-work/internal/agent"
 	"mygo-work/internal/checkpoint"
 	"mygo-work/internal/workspace"
 )
+
+type checkpointDeleteRuntime struct {
+	agent.Runtime
+}
+
+func (checkpointDeleteRuntime) Delete(context.Context, string) error { return nil }
 
 func TestDesktopCheckpointRestore(t *testing.T) {
 	repo := gitRepository(t)
@@ -61,5 +71,16 @@ func TestDesktopCheckpointRestore(t *testing.T) {
 	items, err = d.Checkpoints(t.Context(), folder.Directory, "session")
 	if err != nil || len(items) != 3 || items[0].Prompt != "Before restoring a checkpoint" {
 		t.Fatalf("Checkpoints() after restore = %+v, %v", items, err)
+	}
+	d.runtimes = map[string]agent.Runtime{openCodeID: checkpointDeleteRuntime{}}
+	if err := d.Delete(t.Context(), folder.Directory, "session"); err != nil {
+		t.Fatal(err)
+	}
+	if items, err = d.Checkpoints(t.Context(), folder.Directory, "session"); err != nil || len(items) != 0 {
+		t.Fatalf("Checkpoints() after session delete = %+v, %v", items, err)
+	}
+	out, err := exec.Command("git", "-C", folder.Directory, "for-each-ref", "--format=%(refname)", "refs/mygo/checkpoints").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("checkpoint refs remain after session delete: %q, %v", out, err)
 	}
 }

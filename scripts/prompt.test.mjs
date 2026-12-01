@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterCommands, filterFiles, fuzzyScore, mentionContext, replaceToken, slashContext } from "./prompt.mjs";
+import { filterCommands, filterFiles, fuzzyScore, mentionContext, replaceToken, slashContext } from "../web/prompt.mjs";
 
 test("mention context finds the token before the caret", () => {
   assert.deepEqual(mentionContext("fix @sam", 8), { start: 4, query: "sam" });

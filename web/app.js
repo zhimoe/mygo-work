@@ -915,8 +915,8 @@ async function refreshInbox() {
     try {
       const ids = await call("Active", folder.directory) || [];
       for (const id of ids) {
-        const directory = locateDirectory(id) || folder.directory;
-        if (statusFor(directory, id) !== "attention") setStatus(directory, id, "running");
+        const directory = locateDirectory(id);
+        if (directory && statusFor(directory, id) !== "attention") setStatus(directory, id, "running");
       }
     } catch { /* the engine may still be starting */ }
   }
@@ -929,8 +929,8 @@ async function refreshActive(directory, force = false) {
       || [...state.active].some((id) => !result.has(id));
     state.active = result;
     for (const id of result) {
-      const owner = locateDirectory(id) || directory;
-      if (statusFor(owner, id) !== "attention") setStatus(owner, id, "running");
+      const owner = locateDirectory(id) || (id === state.session ? directory : "");
+      if (owner && statusFor(owner, id) !== "attention") setStatus(owner, id, "running");
     }
     for (const id of [...state.statuses.values()]) {
       if (id.kind === "running" && id.directory === directory && !result.has(id.session)) {
@@ -1295,6 +1295,7 @@ function renderQuestion(directory, session, question) {
 }
 
 function showDialog(title, { closeOnBackdrop = false } = {}) {
+  closeSuggestions();
   footerRuntime.querySelector(".engine-picker[open]")?.removeAttribute("open");
   dialog.toggleAttribute("data-close-on-backdrop", closeOnBackdrop);
   const header = node("header", "dialog-head");

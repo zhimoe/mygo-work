@@ -116,7 +116,7 @@ Windows ARM64 使用：
 ```sh
 go test ./...
 go vet ./...
-node --test web/prompt.test.mjs
+node --test scripts/prompt.test.mjs
 MYGO_WORK_TEST_OPENCODE="$(./scripts/install-opencode.sh)" \
 MYGO_WORK_TEST_PI="$(command -v pi)" \
   go test -v -run 'Test(Pi)?Desktop' .

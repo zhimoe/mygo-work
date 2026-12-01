@@ -268,7 +268,29 @@ func (d *Desktop) Delete(ctx context.Context, dir, id string) error {
 	if err != nil {
 		return err
 	}
-	return r.Delete(ctx, id)
+	if err := r.Delete(ctx, id); err != nil {
+		return err
+	}
+	d.removeCheckpoints(ctx, dir, id)
+	return nil
+}
+
+func (d *Desktop) removeCheckpoints(ctx context.Context, directory, session string) {
+	if d.checkpoints == nil || session == "" {
+		return
+	}
+	removed, err := d.checkpoints.Delete(directory, session)
+	if err != nil {
+		log.Printf("checkpoint %s: %v", session, err)
+		return
+	}
+	folder, err := d.folders.Get(directory)
+	if err != nil {
+		return
+	}
+	for _, item := range removed {
+		_ = git.DeleteSnapshotRef(context.WithoutCancel(ctx), folder.Directory, item.Ref)
+	}
 }
 
 func (d *Desktop) Options(ctx context.Context, dir string) (agent.Options, error) {
