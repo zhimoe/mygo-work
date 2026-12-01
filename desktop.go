@@ -86,7 +86,7 @@ func (d *Desktop) WorkspaceStatus(ctx context.Context, directory string) (Worksp
 	if err != nil {
 		return WorkspaceStatus{}, nil
 	}
-	changes, err := git.Changes(ctx, directory)
+	changes, err := git.DirtyCount(ctx, directory)
 	if err != nil {
 		return WorkspaceStatus{Git: true, Branch: branch}, err
 	}
@@ -332,12 +332,67 @@ func (d *Desktop) Answer(ctx context.Context, dir, id, form string, answer map[s
 	return r.Answer(ctx, id, form, answer)
 }
 
-func (d *Desktop) Diffs(ctx context.Context, dir, id string) ([]agent.Diff, error) {
+// ChangeSet lists what a task changed. Git workspaces report every uncommitted
+// change, including work done outside the agent; other folders fall back to the
+// engine's session diff.
+type ChangeSet struct {
+	Git     bool         `json:"git"`
+	Branch  string       `json:"branch"`
+	Changes []agent.Diff `json:"changes"`
+}
+
+func (d *Desktop) Changes(ctx context.Context, dir, id string) (ChangeSet, error) {
+	if _, err := d.folders.Get(dir); err != nil {
+		return ChangeSet{}, err
+	}
+	changes, err := git.ChangeList(ctx, dir)
+	if err == nil {
+		out := make([]agent.Diff, 0, len(changes))
+		for _, change := range changes {
+			out = append(out, agent.Diff{
+				File: change.File, Status: change.Status, Additions: change.Additions,
+				Deletions: change.Deletions, Patch: change.Patch,
+			})
+		}
+		branch, _ := git.Branch(ctx, dir)
+		return ChangeSet{Git: true, Branch: branch, Changes: out}, nil
+	}
+	if !errors.Is(err, git.ErrNotRepository) {
+		return ChangeSet{}, err
+	}
+	if id == "" {
+		return ChangeSet{}, nil
+	}
 	r, err := d.runtime(dir)
 	if err != nil {
-		return nil, err
+		return ChangeSet{}, err
 	}
-	return r.Diffs(ctx, id)
+	diffs, err := r.Diffs(ctx, id)
+	return ChangeSet{Changes: diffs}, err
+}
+
+// Commit stages and commits every change in a git workspace.
+func (d *Desktop) Commit(ctx context.Context, dir, message string) (string, error) {
+	if _, err := d.folders.Get(dir); err != nil {
+		return "", err
+	}
+	return git.CommitAll(ctx, dir, message)
+}
+
+// RevertFile discards the uncommitted changes of one file.
+func (d *Desktop) RevertFile(ctx context.Context, dir, file string, untracked bool) error {
+	if _, err := d.folders.Get(dir); err != nil {
+		return err
+	}
+	return git.RevertFile(ctx, dir, file, untracked)
+}
+
+// CreatePR pushes the branch and opens a pull request with the GitHub CLI.
+func (d *Desktop) CreatePR(ctx context.Context, dir, title, body string) (string, error) {
+	if _, err := d.folders.Get(dir); err != nil {
+		return "", err
+	}
+	return git.CreatePullRequest(ctx, dir, title, body)
 }
 
 func (d *Desktop) Catalog(ctx context.Context, dir string) (opencode.Catalog, error) {

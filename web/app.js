@@ -1467,7 +1467,7 @@ function renderRail() {
   if (pending) inbox.append(node("span", "rail-badge", pending > 9 ? "9+" : String(pending)));
   rail.append(inbox);
   for (const [id, label, glyph] of panels()) {
-    if (isPi() && id !== "files") continue;
+    if (isPi() && id === "tools") continue;
     const entry = button(label, () => setPanel(state.panel === id ? "" : id), { glyph, onlyIcon: true, className: "rail-button" });
     entry.classList.toggle("selected", state.panel === id);
     entry.setAttribute("aria-pressed", String(state.panel === id));
@@ -1522,8 +1522,8 @@ async function renderPanel() {
         if (stillCurrent()) renderFiles(entries || [], filePath);
       }
     } else if (panel === "changes") {
-      const changes = session ? await call("Diffs", directory, session) : [];
-      if (stillCurrent()) renderChanges(changes || []);
+      const changes = await call("Changes", directory, session || "");
+      if (stillCurrent()) renderChanges(changes || { changes: [] });
     } else {
       const catalog = await call("Catalog", directory);
       if (stillCurrent()) renderCatalog(catalog);
@@ -1647,19 +1647,70 @@ function editFile(preview, path) {
   if (!tableRows?.length) editor.focus();
 }
 
-function renderChanges(changes) {
+function showPullRequest() {
+  const directory = state.directory;
+  const title = input("text", "", tr("Pull request title"));
+  title.required = true;
+  const body = node("textarea");
+  body.placeholder = tr("Pull request description");
+  promptForm(tr("Create pull request"), [
+    field(tr("Title"), title),
+    node("p", "", tr("Pushes the current branch, then opens a pull request with GitHub CLI.")),
+    field(tr("Description"), body),
+  ], async () => {
+    const url = await call("CreatePR", directory, title.value, body.value);
+    report(tr("Pull request created: {url}", { url }));
+    void renderPanel();
+  }, tr("Create pull request"));
+}
+
+function renderChanges(set) {
+  const changes = set.changes || [];
   rightBody.replaceChildren();
-  if (!changes.length) rightBody.append(node("p", "empty-panel", state.session ? tr("No file changes in this session.") : tr("Start a task to see its file changes.")));
+  if (set.git) {
+    const toolbar = node("div", "changes-toolbar");
+    const message = input("text", "", tr("Commit message"));
+    message.className = "commit-message";
+    const actions = node("div", "changes-actions");
+    const commit = button(tr("Commit"), async () => {
+      commit.disabled = true;
+      try {
+        const hash = await call("Commit", state.directory, message.value);
+        report(tr("Committed {hash}", { hash }));
+        void renderPanel();
+      } catch (error) {
+        report(error);
+        commit.disabled = false;
+      }
+    }, { glyph: "git-compare", className: "primary" });
+    commit.disabled = !changes.length;
+    message.disabled = !changes.length;
+    actions.append(button(tr("Create pull request"), showPullRequest, { className: "secondary" }), commit);
+    toolbar.append(message, actions);
+    rightBody.append(node("p", "changes-branch", tr("Branch {branch}", { branch: set.branch || tr("Detached HEAD") })), toolbar);
+  }
+  if (!changes.length) {
+    rightBody.append(node("p", "empty-panel", set.git ? tr("No uncommitted changes.") : state.session ? tr("No file changes in this session.") : tr("Start a task to see its file changes.")));
+    return;
+  }
   for (const change of changes) {
     const details = node("details", "tool");
     const summary = node("summary");
-    summary.append(icon("file-text"), node("span", "truncate", change.file), node("span", "spacer"),
+    summary.append(icon("file-text"), node("span", "truncate", change.file), node("small", "", tr(change.status || "modified")), node("span", "spacer"),
       node("small", "diff-add", "+" + change.additions), node("small", "diff-remove", "−" + change.deletions));
     const patch = node("pre", "preview-text");
     for (const line of (change.patch || "").split("\n")) {
       patch.append(node("span", "diff-line " + (line.startsWith("+") ? "diff-add" : line.startsWith("-") ? "diff-remove" : ""), line));
     }
     details.append(summary, patch);
+    if (set.git) {
+      const actions = node("div", "actions");
+      actions.append(button(tr("Revert file"), () => confirmAction(tr("Revert {file}?", { file: change.file }), tr("Discards uncommitted changes in this file."), async () => {
+        await call("RevertFile", state.directory, change.file, change.status === "untracked");
+        void renderPanel();
+      }, tr("Revert file")), { className: "secondary destructive" }));
+      details.append(actions);
+    }
     rightBody.append(details);
   }
 }

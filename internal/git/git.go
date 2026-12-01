@@ -18,6 +18,13 @@ import (
 var ErrNotRepository = errors.New("not a git repository")
 
 func run(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := runRaw(ctx, dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+// runRaw leaves the output untouched. Porcelain status codes start with a
+// space when only the work tree changed, so trimming would corrupt them.
+func runRaw(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-C", dir}, args...)...)
@@ -34,7 +41,7 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 		}
 		return "", errors.New(detail)
 	}
-	return strings.TrimSpace(out.String()), nil
+	return out.String(), nil
 }
 
 // TopLevel returns the root of the repository containing dir.
@@ -66,8 +73,8 @@ func Branch(ctx context.Context, dir string) (string, error) {
 	return out, nil
 }
 
-// Changes counts the files git reports as modified, staged, or untracked.
-func Changes(ctx context.Context, dir string) (int, error) {
+// DirtyCount counts the files git reports as modified, staged, or untracked.
+func DirtyCount(ctx context.Context, dir string) (int, error) {
 	out, err := run(ctx, dir, "status", "--porcelain=v1")
 	if err != nil {
 		return 0, err

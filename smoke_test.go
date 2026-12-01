@@ -423,6 +423,24 @@ modal.dispatchEvent(new MouseEvent("click", {clientX: 1, clientY: 1}));`); err !
 	if err := await("queued message produced a second result", `[...document.querySelectorAll(".message.assistant")].filter(element => element.innerText.includes("Smoke file created")).length >= 2`); err != nil {
 		return err
 	}
+	if err := click("Changes"); err != nil {
+		return err
+	}
+	if err := await("git changes include edited and untracked files", `document.querySelector(".right")?.innerText.includes("mygo-smoke.txt") && document.querySelector(".right")?.innerText.includes("sample.csv") && document.querySelector(".right")?.innerText.includes("untracked")`); err != nil {
+		return err
+	}
+	if err := eval(`const message = document.querySelector(".commit-message"); message.value = "Smoke commit"; message.dispatchEvent(new Event("input"))`); err != nil {
+		return err
+	}
+	if err := click("Commit"); err != nil {
+		return err
+	}
+	if err := await("commit clears the git change list", `document.querySelector(".right")?.innerText.includes("No uncommitted changes.")`); err != nil {
+		return err
+	}
+	if err := click("Close panel"); err != nil {
+		return err
+	}
 	if err := click("Inbox"); err != nil {
 		return err
 	}

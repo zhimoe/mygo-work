@@ -53,14 +53,14 @@ func TestAddAndRemoveWorktree(t *testing.T) {
 	if err != nil || gotBranch != branch {
 		t.Fatalf("Branch() = %q, %v; want %q", gotBranch, err, branch)
 	}
-	changes, err := Changes(t.Context(), path)
+	changes, err := DirtyCount(t.Context(), path)
 	if err != nil || changes != 0 {
 		t.Fatalf("Changes() = %d, %v; want 0", changes, err)
 	}
 	if err := os.WriteFile(filepath.Join(path, "README.md"), []byte("changed\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if changes, err = Changes(t.Context(), path); err != nil || changes != 1 {
+	if changes, err = DirtyCount(t.Context(), path); err != nil || changes != 1 {
 		t.Fatalf("Changes() after edit = %d, %v; want 1", changes, err)
 	}
 	top, err := TopLevel(t.Context(), path)
