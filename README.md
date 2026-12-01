@@ -42,11 +42,17 @@ Pi 使用本机 Pi 的模型、凭据、技能、MCP 和权限配置。Pi 会话
 
 | 功能 | 可用操作 |
 | --- | --- |
-| 工作区与会话 | 添加文件夹，新建、搜索、重命名、归档、恢复和删除会话 |
-| 任务与模型 | 选择模型、推理强度与智能体，附加文件，查看流式回复和工具步骤，停止任务 |
+| 工作区与会话 | 添加文件夹，新建、搜索（标题和消息内容）、重命名、归档、恢复和删除会话；可在新的 git worktree 中新建任务 |
+| 任务与模型 | 选择模型、推理强度与智能体，附加文件，查看流式回复和工具步骤，停止任务；运行中可把下一条消息排队 |
+| 通知与收件箱 | 任务完成或需要授权时发送桌面通知，收件箱汇总运行中、待授权和已完成的任务 |
 | 交互 | 回答引擎发来的问题，审批 OpenCode 工具调用 |
+| 输入 | @ 提及工作区文件，使用 `/new`、`/stop`、`/changes`、`/inbox` 等斜杠命令，用 ↑/↓ 调出历史输入 |
 | 文件 | 查看工作区文件、Markdown、CSV 和 TSV，编辑文本与表格，在文件管理器中定位文件 |
+| 变更 | 查看未提交的 git 变更，展开每个文件的差异，撤销单个文件，提交全部更改，或通过 GitHub CLI 创建 Pull Request |
+| 检查点 | 每次运行任务前自动保存 git 快照，可从会话操作中恢复已跟踪文件 |
 | OpenCode 连接 | 管理远程 MCP，浏览并附加技能，连接支持 API 密钥的模型供应商 |
+
+Git 工作区中的变更面板展示所有未提交的修改，而不限于当前引擎会话；提交会执行 `git add -A`，创建 Pull Request 需要安装 GitHub CLI（`gh`）并配置 `origin`。删除 worktree 会连同其中的未提交修改一起删除，分支保留在仓库中。检查点保存未忽略的工作区文件，恢复时之后新建的文件会保留。
 
 对话里的行内代码和代码块按 `SF Mono`、`MonoLisa`、`Consolas`、`ui-monospace`、`monospace` 的顺序选用可用字体。
 
@@ -100,6 +106,8 @@ Windows ARM64 使用：
 | `MYGO_WORK_NODE` | 指定运行 OpenCode JavaScript bundle 的 node |
 | `MYGO_WORK_PI` | 指定本机 Pi CLI |
 | `XDG_CONFIG_HOME` | 为 OpenCode 指定单独的全局配置根目录 |
+| 应用数据目录中的 `worktrees/` | 按任务创建的 git worktree 工作目录 |
+| 应用数据目录中的 `checkpoints.json` | 检查点索引；快照提交由仓库中的 `refs/mygo/checkpoints` 保留 |
 
 工作区、语言、连接和会话记录保存在应用数据目录内。OpenCode 读取上游支持的全局和项目配置，引擎只监听回环地址，并使用每次启动生成的密码。模型请求由所选引擎发往所配置的供应商。
 
@@ -108,11 +116,12 @@ Windows ARM64 使用：
 ```sh
 go test ./...
 go vet ./...
+node --test web/prompt.test.mjs
 MYGO_WORK_TEST_OPENCODE="$(./scripts/install-opencode.sh)" \
 MYGO_WORK_TEST_PI="$(command -v pi)" \
   go test -v -run 'Test(Pi)?Desktop' .
 ```
 
-原生桌面集成测试在 MyGo WebView 中运行，通过真实 OpenCode 与 Pi 子进程调用本地测试模型。用例覆盖 Pi 检测、引擎切换、Pi 不可用时切回 OpenCode、中英文、点击弹窗外关闭设置、工具调用、权限、流式输出、停止、文件编辑及重启恢复。在 Windows ARM64 可用 `GOOS=windows GOARCH=arm64 go test -c` 交叉编译测试程序，再在安装了 WebView2 的客体内指定两个 CLI 路径并运行。
+`internal/git`、`internal/checkpoint` 和 `internal/search` 的测试需要本机 git。原生桌面集成测试在 MyGo WebView 中运行，通过真实 OpenCode 与 Pi 子进程调用本地测试模型，并需要 git。用例覆盖 Pi 检测、引擎切换、Pi 不可用时切回 OpenCode、中英文、点击弹窗外关闭设置、工具调用、权限、流式输出、停止、文件编辑、工作区 worktree、变更提交、检查点、通知收件箱、运行中排队、文件提及、斜杠命令、输入历史、内容搜索及重启恢复。在 Windows ARM64 可用 `GOOS=windows GOARCH=arm64 go test -c` 交叉编译测试程序，再在安装了 WebView2 的客体内指定两个 CLI 路径并运行。
 
 第三方许可见 [licenses](licenses/)。
